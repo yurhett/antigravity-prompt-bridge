@@ -15,8 +15,9 @@ from zipfile import ZipFile
 import releases
 import workflow_support
 from capture import CREDENTIAL, Collector, LANES, publish
-from protocols import RESULT_TOKEN, code_mode, has_fixture_result, response, sse, trace_tool
-from report import compare, fingerprint_failures, report, rule_candidates, streamed_tool, validate
+from protocols import FORMATS, RESULT_TOKEN, code_mode, has_fixture_result, response, sse, trace_tool
+from report import (ReplayPlugin, compare, decoded, encoded, fingerprint_failures, replay_request, report,
+                    round_trip, rule_candidates, streamed_tool, validate)
 
 
 def pi_trace(version, identity, tool_name):
@@ -50,6 +51,17 @@ def pi_trace(version, identity, tool_name):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_release_token_only_applies_to_github_api_and_is_not_forwarded(self):
+        with patch.dict(os.environ, {"GH_TOKEN": "fixture-token"}), patch.object(releases, "urlopen") as open_url:
+            releases.fetch("https://api.github.com/repos/anomalyco/homebrew-tap/git/ref/heads/master")
+            request = open_url.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+            self.assertNotIn("Authorization", request.headers)
+            for url in ("https://raw.githubusercontent.com/anomalyco/homebrew-tap/master/opencode-v2.rb",
+                        "https://registry.npmjs.org/opencode-ai/latest", "https://opencode.ai/files/bin/fixture"):
+                releases.fetch(url)
+                self.assertIsNone(open_url.call_args.args[0].get_header("Authorization"))
+
     def test_release_source_and_integrity(self):
         metadata = {"name": "opencode-ai", "version": "1.2.3", "dist": {
             "tarball": "https://registry.npmjs.org/opencode-ai/-/opencode-ai-1.2.3.tgz", "integrity": "sha512-proof",
@@ -131,6 +143,9 @@ class CaptureTests(unittest.TestCase):
         tool = trace_tool(body, Path("/trace/project/trace-example.txt"), "code-mode")
         self.assertEqual(tool["declaration"], "/tools/1/function")
         self.assertEqual(tool["arguments"]["code"], 'return await tools.read({ path: "/trace/project/trace-example.txt" });')
+        body["messages"][0]["content"] = body["messages"][0]["content"].replace("tools.read(", "tools.opencode['files'].read(")
+        nested = trace_tool(body, Path("/trace/project/trace-example.txt"), "code-mode")
+        self.assertIn("tools.opencode['files'].read(", nested["arguments"]["code"])
 
     def test_auxiliary_model_request_does_not_consume_tool_turn(self):
         body = pi_trace("1.0.0", "You are Pi.", "read")["scenarios"][1]["requests"][0]["body"]
@@ -190,6 +205,71 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(first["selected_tool_round_trip"])
         self.assertEqual(first["aliases"][0]["upstream"], "antigravity_read")
         self.assertEqual(first["aliases"][0]["original"], "pi_read")
+
+    @unittest.skipUnless(os.environ.get("TRACE_TEST_BRIDGE"), "set TRACE_TEST_BRIDGE to test native replay")
+    def test_abi_rewrites_proven_search_results_and_restores_nested_calls(self):
+        protocol, model = LANES["opencode-v2"]
+        old_path, alias = "tools.opencode.session.inspect", "tools.antigravity.session.inspect"
+        search = 'return await search({namespace:"opencode"});'
+        result_body = {"items": [{"path": old_path, "description": old_path}], "remaining": 0, "next": None}
+        body = {
+            "messages": [
+                {"role": "system", "content": "You are an AI agent running in OpenCode, a coding agent harness.\n"
+                 "- opencode (10 tools, 1 shown)\n  - tools.opencode.session.move(): Promise<{}>\n"},
+                {"role": "assistant", "tool_calls": [{"id": "search-id", "type": "function", "function": {
+                    "name": "execute", "arguments": json.dumps({"code": search}),
+                }}]},
+                {"role": "tool", "tool_call_id": "search-id", "content": json.dumps(result_body)},
+            ],
+            "tools": [{"type": "function", "function": {"name": "execute", "parameters": {
+                "type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"],
+            }}}],
+        }
+        plugin = ReplayPlugin(Path(os.environ["TRACE_TEST_BRIDGE"]).resolve())
+        plugin.provider = "antigravity"
+        try:
+            plugin.configure("agent_alias: true\nantigravity_bridge_system_prompt: false\nbrand_guard: strict\n")
+            result = plugin.call("request.intercept_after", {
+                "RequestID": "nested-search", "SourceFormat": FORMATS[protocol], "Stream": True,
+                "Metadata": {"selected_auth_index": "mock"}, "Body": encoded(body),
+            })
+            self.assertFalse(result.get("Terminate"), result)
+            after = decoded(result, body)
+            self.assertIn("- antigravity", after["messages"][0]["content"])
+            self.assertIn("tools.antigravity.session.move(", after["messages"][0]["content"])
+            args = json.loads(after["messages"][1]["tool_calls"][0]["function"]["arguments"])
+            self.assertEqual(args["code"], search.replace('"opencode"', '"antigravity"'))
+            self.assertEqual(json.loads(after["messages"][2]["content"])["items"], [{"path": alias, "description": old_path}])
+            original = {"name": "execute", "arguments": {"code": f"return await {old_path}({{}});"}}
+            upstream = {"name": "execute", "arguments": {"code": f"return await {alias}({{}});"}}
+            round_trip(plugin, "nested-search", model, protocol, original, upstream, True)
+        finally:
+            plugin.close()
+
+    @unittest.skipUnless(os.environ.get("TRACE_TEST_BRIDGE"), "set TRACE_TEST_BRIDGE to test native replay")
+    def test_abi_replays_claude_tool_search_without_optional_max_results(self):
+        protocol, model = LANES["claude"]
+        body = {
+            "system": [{"type": "text", "text": "You are a Claude agent, built on Anthropic's Claude Agent SDK."}],
+            "messages": [{"role": "user", "content": "Find a fixture tool."}],
+            "tools": [{"name": "ToolSearch", "input_schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": False,
+                "type": "object", "required": ["query"],
+                "properties": {"query": {"type": "string"}, "max_results": {"type": "number", "default": 5}},
+            }}],
+        }
+        scenario = {"protocol": protocol, "model": model, "tool_call": {
+            "name": "ToolSearch", "arguments": {"query": "select:Read"}, "declaration": "/tools/0",
+        }}
+        plugin = ReplayPlugin(Path(os.environ["TRACE_TEST_BRIDGE"]).resolve())
+        plugin.provider = "antigravity"
+        try:
+            plugin.configure("agent_alias: true\nantigravity_bridge_system_prompt: false\naudit: true\n")
+            replay = replay_request(plugin, "claude", scenario, publish(body, "/fixture"), "optional-max-results", True)
+            self.assertEqual(replay["agent_families"], ["Claude Code"])
+            self.assertTrue(replay["selected_tool_round_trip"])
+        finally:
+            plugin.close()
 
 
 def tagged_trace(lane, version, with_code_mode=False):

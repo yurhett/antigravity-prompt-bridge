@@ -285,27 +285,15 @@ func (a *jsAnalysis) rewrite(plan *openCodePlan, reverse bool) (string, error) {
 				if !static {
 					return fmt.Errorf("code tool dynamic tool path is unsupported")
 				}
-				if len(parts) > 0 {
-					ns := parts[0].name
-					if direct, known := plan.tool(aliasToolKey("", ns), reverse); known {
-						if direct != ns {
-							add(parts[0].node, direct, parts[0].literal)
-						}
-						break
-					}
-					next, known := plan.namespace(ns, reverse)
-					if known && next != ns {
-						add(parts[0].node, next, parts[0].literal)
-					}
-					if len(parts) > 1 {
-						oldPath := ns + "\x00" + parts[1].name
-						nextName, exists := plan.tool(oldPath, reverse)
-						if reverse && known && next != ns && !exists {
+				matches := plan.catalog.match(parts, reverse)
+				unmapped := len(matches) < len(parts) && len(matches) > 0 && !matches[len(matches)-1].tool
+				for i, entry := range matches {
+					part := parts[i]
+					if next := entry.name(reverse); next != part.name {
+						if reverse && unmapped {
 							return fmt.Errorf("code tool path was not declared or discovered")
 						}
-						if exists && nextName != parts[1].name {
-							add(parts[1].node, nextName, parts[1].literal)
-						}
+						add(part.node, next, part.literal)
 					}
 				}
 			}

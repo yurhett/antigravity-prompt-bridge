@@ -82,7 +82,8 @@ def has_fixture_result(protocol, body):
     return any(RESULT_TOKEN in json.dumps(result) for result in results)
 
 
-CATALOG = re.compile(r"(?m)^[ \t]*-[ \t]+(tools(?:\.[A-Za-z_$][\w$]*){1,2})[ \t]*\(")
+CATALOG = re.compile(r"""(?m)^[ \t]*-[ \t]+(tools(?:\.[A-Za-z_$][A-Za-z0-9_$]*|\["(?:[^"\\\r\n]|\\[^\r\n])*"\]|\['(?:[^'\\\r\n]|\\[^\r\n])*'\])+)[ \t]*\(""")
+READ_MEMBER = re.compile(r"""(?:\.(?:read|read_file)|\["(?:read|read_file)"\]|\['(?:read|read_file)'\])$""")
 READ_PATH_KEY = re.compile(r"\b(filePath|file_path|path|filename|fileName|file)[ \t]*:[ \t]*string\b")
 FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$")
 
@@ -121,7 +122,7 @@ def trace_tool(body, fixture, mode):
             raise ValueError("Code Mode execute tool has no string code parameter")
         for path, signature in catalog_tools(body):
             key = READ_PATH_KEY.search(signature)
-            if path.rsplit(".", 1)[-1] in ("read", "read_file") and key:
+            if READ_MEMBER.search(path) and key:
                 code = f"return await {path}({{ {key[1]}: {json.dumps(str(fixture))} }});"
                 return {"name": "execute", "arguments": {"code": code}, "declaration": declaration}
         raise ValueError("Code Mode catalog contains no supported file-read member")

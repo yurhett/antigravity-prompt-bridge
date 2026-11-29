@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -25,7 +26,11 @@ TAP = "anomalyco/homebrew-tap"
 
 
 def fetch(url):
-    return urlopen(Request(url, headers={"User-Agent": "antigravity-agent-traces"}), timeout=60)
+    request = Request(url, headers={"User-Agent": "antigravity-agent-traces"})
+    parsed = urlsplit(url)
+    if (parsed.scheme, parsed.netloc) == ("https", "api.github.com") and (token := os.getenv("GH_TOKEN")):
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return urlopen(request, timeout=60)
 
 
 def fetch_json(url):

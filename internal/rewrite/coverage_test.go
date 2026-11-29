@@ -68,10 +68,13 @@ func TestCoverageReportsUnmappedGroupLabel(t *testing.T) {
 	if got := string(result.Body); !strings.Contains(got, "- opencode (1 tool)\\n  - tools.opencode.example()") {
 		t.Fatalf("label inside an example was renamed: %s", got)
 	}
-	plan := &openCodePlan{namespaces: map[string]string{"opencode": "antigravity"}}
-	plan.SystemEdits("- opencode (1 tool)\n  - tools.opencode.a(): x\n- extra (1 tool)\n  - tools.extra.b(): x\n")
-	if got := plan.Coverage(); len(got) != 1 || got[0] != (CoverageCheck{Rule: codeModeLabelRule, Expected: 2, Hits: 1, Level: CoverageGap}) {
-		t.Fatalf("label coverage = %v", got)
+	plan := mustCodePlan(t)
+	plan.SystemEdits("- opencode (2 tools)\n  - tools.opencode.session.move(): x\n  - tools.opencode.worktree_list(): x\n- extra (1 tool)\n  - tools.extra.b(): x\n")
+	if got := plan.Coverage(); !reflect.DeepEqual(got, []CoverageCheck{
+		{Rule: codeModePathRule, Expected: 3, Hits: 1, Level: CoverageGap},
+		{Rule: codeModeLabelRule, Expected: 2, Hits: 1, Level: CoverageGap},
+	}) {
+		t.Fatalf("catalog coverage = %v", got)
 	}
 }
 

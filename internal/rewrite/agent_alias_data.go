@@ -1,8 +1,6 @@
 package rewrite
 
 import (
-	"encoding/json"
-	"regexp"
 	"strings"
 
 	"github.com/yurhett/antigravity-prompt-bridge/internal/config"
@@ -70,21 +68,4 @@ func declaredToolReferences(declarations []protocol.ToolDeclaration, alias func(
 		}
 	}
 	return references
-}
-
-var dottedToolMember = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
-
-// Code Mode catalog declarations and documented calls may use either dot or
-// bracket notation. Each spelling carries the same adapter-validated alias.
-func codeToolMemberAliases(client, upstream string) [][2]string {
-	quotedClient, _ := json.Marshal(client)
-	quotedUpstream, _ := json.Marshal(upstream)
-	pairs := [][2]string{{"[" + string(quotedClient) + "]", "[" + string(quotedUpstream) + "]"}}
-	if !strings.ContainsAny(client+upstream, "'\\\n\r") {
-		pairs = append(pairs, [2]string{"['" + client + "']", "['" + upstream + "']"})
-	}
-	if dottedToolMember.MatchString(client) && dottedToolMember.MatchString(upstream) {
-		pairs = append(pairs, [2]string{"." + client, "." + upstream})
-	}
-	return pairs
 }

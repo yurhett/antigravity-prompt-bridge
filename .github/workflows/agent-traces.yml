@@ -99,6 +99,8 @@ jobs:
       - id: resolve
         name: Resolve exact stable release
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ matrix.lane == 'opencode-v2' && github.token || '' }}
         run: |
           mkdir -p trace-results
           python3 scripts/agent_traces/releases.py resolve trace-results/release.json --lane "$TRACE_LANE"

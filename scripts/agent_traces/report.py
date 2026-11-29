@@ -25,6 +25,7 @@ BRANDS = {
     "codex": ("OpenAI Codex", "Codex CLI", "Codex"), "pi": ("PiAgent", "Pi"),
     "gemini": ("Gemini CLI",), "claude": ("Claude Code", "Claude Agent"),
 }
+OPENCODE_NAMESPACE = re.compile(r"""^tools(?:\.opencode(?=[.\[]|$)|\["opencode"\]|\['opencode'\])""", re.IGNORECASE)
 SELF = re.compile(r"(?i)(?:\byou (?:are|operate in|run in)|\b(?:running (?:in|inside)|called|named)|你是)\s+(?:(?:a|an|the)\s+)?")
 ESCAPE = re.compile(r"(?:\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f])")
 DESCRIPTION_KEYS = {
@@ -394,6 +395,20 @@ def replay_request(plugin, lane, scenario, request, rid, first):
                 round_trip(plugin, rid, scenario["model"], protocol, call, upstream_call, False)
         selected = scenario.get("tool_call") if first else None
         code_aliases = []
+        if lane.startswith("opencode") and code_mode(before):
+            before_catalog = [name for name, _ in catalog_tools(before)]
+            after_catalog = [name for name, _ in catalog_tools(after)]
+            if len(before_catalog) != len(after_catalog):
+                raise ValueError("bridge changed the Code Mode catalog shape")
+            for old, new in zip(before_catalog, after_catalog):
+                if OPENCODE_NAMESPACE.match(old) and OPENCODE_NAMESPACE.match(new):
+                    raise ValueError(f"bridge kept an OpenCode namespace in the catalog: {old}")
+                if old != new:
+                    code_aliases.append({"original": old, "upstream": new})
+                    if first:
+                        original_call = {"name": "execute", "arguments": {"code": f"return await {old}({{}});"}}
+                        upstream_call = {"name": "execute", "arguments": {"code": f"return await {new}({{}});"}}
+                        round_trip(plugin, rid, scenario["model"], protocol, original_call, upstream_call, False)
         if selected:
             original, upstream = copy.deepcopy(selected), copy.deepcopy(selected)
             path = selected.get("declaration")
@@ -403,17 +418,9 @@ def replay_request(plugin, lane, scenario, request, rid, first):
                 if ns:
                     upstream["namespace"] = ns
             if "code" in selected["arguments"]:
-                before_catalog = [name for name, _ in catalog_tools(before)]
-                after_catalog = [name for name, _ in catalog_tools(after)]
-                if len(before_catalog) != len(after_catalog):
-                    raise ValueError("bridge changed the Code Mode read catalog shape")
-                for old, new in zip(before_catalog, after_catalog):
-                    upstream["arguments"]["code"] = upstream["arguments"]["code"].replace(old + "(", new + "(")
-                    if old != new:
-                        code_aliases.append({"original": old, "upstream": new})
-                        original_call = {"name": original["name"], "arguments": {"code": f"return await {old}({{}});"}}
-                        upstream_call = {"name": upstream["name"], "arguments": {"code": f"return await {new}({{}});"}}
-                        round_trip(plugin, rid, scenario["model"], protocol, original_call, upstream_call, False)
+                for alias in code_aliases:
+                    upstream["arguments"]["code"] = upstream["arguments"]["code"].replace(
+                        alias["original"] + "(", alias["upstream"] + "(")
             round_trip(plugin, rid, scenario["model"], protocol, original, upstream, True)
         return {
             "request_sha256": request["sha256"], "agent_families": counters.get("agent_families", []),

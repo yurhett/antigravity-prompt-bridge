@@ -179,7 +179,7 @@ An adapter can fall behind a client update and miss what it should rewrite. `bra
 | `identity:<Agent>` | gap | The self-introduction became the native Antigravity identity, by a template or by identity normalization |
 | `identity-template:<Agent>` | drift | When the agent has recorded identity templates, at least one matched. A miss means the client reworded its identity, which normalization already replaced |
 | `adapter:<adapter>` | gap | When the request declares the adapter's feature, the adapter applied. For example, a declared `execute(code: string)` requires OpenCode Code Mode |
-| `adapter:<adapter>/<rule>` | gap | Rules an adapter declares itself, such as `adapter:opencode-code-mode/group-labels`: every catalog group label is renamed together with its paths |
+| `adapter:<adapter>/<rule>` | gap | Rules declared by each adapter. OpenCode Code Mode uses `catalog-paths` to check every catalog path and `group-labels` to check that group labels follow the same mapping |
 
 A gap sends agent features upstream; drift is already handled and only means a template is stale.
 

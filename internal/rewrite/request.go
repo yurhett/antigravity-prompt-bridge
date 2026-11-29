@@ -102,13 +102,6 @@ func rewriteAgentRequest(body []byte, cfg config.Config) (RequestResult, error) 
 	}
 	requiresRestore := len(plans) > 0 || renamed
 	aliases := declaredToolReferences(declarations, aliasName)
-	for _, plan := range plans {
-		for _, pair := range plan.SystemIdentifiers() {
-			if pair[0] != pair[1] {
-				aliases[pair[0]] = pair[1]
-			}
-		}
-	}
 	for _, slot := range slots {
 		alias := aliasName(slot.Name())
 		if alias != slot.Name() {

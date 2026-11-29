@@ -1,7 +1,9 @@
 # 更新记录
 
-## 未发布
+## v0.5.5
 
+- 支持 OpenCode V2 2.4.2 的多级 Code Mode 工具路径。系统目录、JavaScript 调用和已验证的搜索结果共享双向映射，`brand_guard` 检查每条目录路径的覆盖情况。
+- Agent traces 使用 GitHub Actions Token 查询 OpenCode V2 的 Homebrew tap 提交，继续按提交和 SHA-256 校验采集版本。
 - 新增 `brand_guard`（`off` / `report` / `reject` / `strict`，默认 `reject`），统计已识别 Agent 的规则命中次数，不扫描提示词内容。规则分两级：缺口（身份句没被替换、声明了的适配器没生效、分组名没随路径改写）会把 Agent 特征发往上游，默认返回 400 `agent_bridge_coverage_gap` 不发上游；漂移（身份句没对上已记录模板，但已被归一化替换）只记日志，`strict` 下也拒绝。
 - 新增 `unidentified`（`reject` / `legacy`，默认 `reject`），处理开启 `agent_alias` 但识别不出 Agent 的请求。`reject` 按每个已知 Agent 的两个指纹特征判断（`assets/agent-fingerprints.json`，覆盖 OpenCode、Codex、Claude Code、Gemini CLI、Pi）：两个都命中时返回 400 `agent_bridge_unidentified`；否则只补上 Antigravity 标准身份句，其余原样转发。Agent traces 工作流同时检查每次采集是否仍带有对应指纹。
 - **行为变化**：

@@ -145,6 +145,7 @@ func TestOpenCodeRequestResultAndResponse(t *testing.T) {
 		items := []any{
 			map[string]any{"path": "tools.opencode.new_codex_tool", "description": "OpenCode"},
 			map[string]any{"path": "tools.opencode_root", "description": "OpenCode"},
+			map[string]any{"path": "tools.hidden.opencode_group.opencode_lookup", "description": "OpenCode"},
 		}
 		result := map[string]any{"name": "execute", "response": map[string]any{"output": map[string]any{"catalog": map[string]any{"items": items, "remaining": 0, "next": nil}}}}
 		if withID {
@@ -159,16 +160,17 @@ func TestOpenCodeRequestResultAndResponse(t *testing.T) {
 		}
 		if !strings.Contains(string(body), "tools.antigravity.new_antigravity_tool") ||
 			!strings.Contains(string(body), "tools.antigravity_root") ||
+			!strings.Contains(string(body), "tools.hidden.antigravity_group.antigravity_lookup") ||
 			!strings.Contains(string(body), "OpenCode user tools.opencode.x") {
 			t.Fatal(string(body))
 		}
 		f := map[string]any{"name": "execute", "args": map[string]any{
-			"code": `return [tools.antigravity.new_antigravity_tool({content:"tools.antigravity.x"}), tools.antigravity_root()];`,
+			"code": `return [tools.antigravity.new_antigravity_tool({content:"tools.antigravity.x"}), tools.antigravity_root(), tools.hidden.antigravity_group["antigravity_lookup"]()];`,
 		}, "id": "keep"}
 		if e = s.restoreFunction(f); e != nil {
 			t.Fatal(e)
 		}
-		if f["args"].(map[string]any)["code"] != `return [tools.opencode.new_codex_tool({content:"tools.antigravity.x"}), tools.opencode_root()];` || f["id"] != "keep" {
+		if f["args"].(map[string]any)["code"] != `return [tools.opencode.new_codex_tool({content:"tools.antigravity.x"}), tools.opencode_root(), tools.hidden.opencode_group["opencode_lookup"]()];` || f["id"] != "keep" {
 			t.Fatal(f)
 		}
 	}
@@ -317,6 +319,9 @@ func TestOpenCodeRootOnlyCatalogAndConflicts(t *testing.T) {
 		"- tools.opencode(): Promise<string>\n- tools.opencode.read(): Promise<string>\n",
 		"- tools.opencode.read(): Promise<string>\n- tools.antigravity(): Promise<string>\n",
 		"- tools.opencode_open(): Promise<string>\n- tools.antigravity_open(): Promise<string>\n",
+		"- tools.opencode.session(): Promise<string>\n- tools.opencode.session.move(): Promise<string>\n",
+		"- tools.opencode.session.move(): Promise<string>\n- tools.opencode.session(): Promise<string>\n",
+		"- tools.other.opencode_group.read(): Promise<string>\n- tools.other.antigravity_group.write(): Promise<string>\n",
 	} {
 		body, _ := json.Marshal(projectTraceRequest("responses", []string{base + entries}, []protocol.AgentToolDeclaration{tool}))
 		if _, _, err := aliasAgentRequest(body); err == nil || !strings.Contains(err.Error(), "ambiguous") {

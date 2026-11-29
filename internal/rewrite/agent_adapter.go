@@ -37,9 +37,8 @@ type AgentAdapterPlan interface {
 	Claims() []string
 	RewriteRequest(protocol.AgentRequestView) (bool, error)
 	RestoreCall(protocol.AgentToolCall) error
-	// SystemIdentifiers lists client -> upstream identifiers that the
-	// instructions may reference, rewritten before the prose pass.
-	SystemIdentifiers() [][2]string
+	// SystemIdentifier resolves a declared tool reference before the prose pass.
+	SystemIdentifier(string) (string, bool)
 	// SystemEdits rewrites adapter-owned spans of one system text with the
 	// plan's own mapping, before any prose rule runs.
 	SystemEdits(text string) []promptEdit

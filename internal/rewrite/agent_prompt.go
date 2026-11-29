@@ -154,16 +154,22 @@ func (p promptProtection) allowsReference(text string, start, end int, qualified
 	return true
 }
 
-func rewriteToolReferences(text string, aliases map[string]string, protected promptProtection) string {
-	if len(aliases) == 0 {
+func (r *agentPromptRewriter) rewriteToolReferences(text string, protected promptProtection) string {
+	if len(r.aliases) == 0 && len(r.plans) == 0 {
 		return text
 	}
 	var edits []promptEdit
 	for _, hit := range toolReferenceToken.FindAllStringIndex(text, -1) {
 		start, end := hit[0], hit[1]
 		name := text[start:end]
-		alias, ok := aliases[name]
-		if !ok {
+		alias, ok := r.aliases[name]
+		for _, plan := range r.plans {
+			if mapped, found := plan.SystemIdentifier(name); found && mapped != name {
+				alias, ok = mapped, true
+				break
+			}
+		}
+		if !ok || name == alias {
 			continue
 		}
 		token, _ := brandPathToken(text, start, end)
@@ -209,7 +215,7 @@ func (r *agentPromptRewriter) rewrite(text string, system bool) (string, bool) {
 		}
 	}
 	protection, removals := r.promptPolicy(next, system)
-	if withAliases := rewriteToolReferences(next, r.aliases, protection); withAliases != next {
+	if withAliases := r.rewriteToolReferences(next, protection); withAliases != next {
 		next = withAliases
 		protection, removals = r.promptPolicy(next, system)
 	}

@@ -179,7 +179,7 @@ plugins:
 | `identity:<Agent>` | 缺口 | 自我介绍句已替换为 Antigravity 标准身份句，模板或身份归一化都算 |
 | `identity-template:<Agent>` | 漂移 | 该 Agent 有已记录的身份模板时，至少命中一个。没命中说明客户端改了身份句，但身份归一化已经替换了它 |
 | `adapter:<适配器>` | 缺口 | 请求声明了适配器负责的功能时，适配器必须生效。例如声明了 `execute(code: string)`，OpenCode Code Mode 就必须生效 |
-| `adapter:<适配器>/<子规则>` | 缺口 | 适配器自己声明的规则，例如 `adapter:opencode-code-mode/group-labels`：目录里每个分组名都随路径一起改写 |
+| `adapter:<适配器>/<子规则>` | 缺口 | 适配器自己声明的规则。OpenCode Code Mode 的 `catalog-paths` 检查每条目录路径，`group-labels` 检查分组名是否随路径一起改写 |
 
 缺口会把 Agent 特征发往上游；漂移已经被兜住，只说明模板该更新了。
 
