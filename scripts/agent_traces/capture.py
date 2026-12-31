@@ -86,7 +86,13 @@ class Collector(ThreadingHTTPServer):
 
     def next_response(self, body, model=None):
         with self.lock:
-            if not list(declarations(body)) and not self.tool:
+            # OpenCode 2.7 may start the title request after the first tool call.
+            # Keep tool replies (including errors) in the main exchange even if
+            # the follow-up does not repeat the declarations.
+            messages = body.get("messages") or []
+            title_turn = (self.protocol == "chat" and
+                          [msg.get("role") for msg in messages] == ["system", "user"])
+            if not list(declarations(body)) and (not self.tool or title_turn):
                 self.auxiliary += 1
                 if self.auxiliary > 8:
                     raise ValueError("auxiliary request limit exceeded")

@@ -122,6 +122,36 @@ class CaptureTests(unittest.TestCase):
             "type": "object", "properties": {"yield_time_ms": {"type": "number"}}}}})
         self.assertIn("carries the Codex fingerprint", " ".join(f["reason"] for f in fingerprint_failures(trace)))
 
+    def test_opencode_schema_group_needs_matching_types_and_complete_declarations(self):
+        def tool(name, *keys):
+            return {"name": name, "parameters": {
+                "type": "OBJECT", "properties": {key: {"type": "STRING"} for key in keys}}}
+
+        body = {"tools": [tool("execute", "code", "optional"), tool("skill", "id"),
+                          tool("subagent", "agent", "sessionID")]}
+        trace = {"release": {"lane": "opencode-v2"},
+                 "scenarios": [{"scenario": "read", "requests": [{"body": body}]}]}
+        self.assertEqual(fingerprint_failures(trace), [])
+        body["tools"][0]["parameters"]["properties"]["code"]["type"] = "NUMBER"
+        self.assertTrue(fingerprint_failures(trace))
+        body["tools"][0] = tool("execute", "code")
+        body["tools"][2:] = [tool("subagent", "agent"), tool("subagent", "sessionID")]
+        self.assertTrue(fingerprint_failures(trace))
+
+    def test_session_move_is_independently_conclusive(self):
+        path = "tools.opencode.session_move"
+        body = {"messages": [{"role": "developer", "content": f"Call `{path}`."}]}
+        trace = {"release": {"lane": "opencode-v2"},
+                 "scenarios": [{"scenario": "explore", "requests": [{"body": body}]}]}
+        self.assertEqual(fingerprint_failures(trace), [])
+        trace["release"]["lane"] = "pi"
+        self.assertTrue(any("carries the OpenCode fingerprint" in f["reason"] for f in fingerprint_failures(trace)))
+        trace["release"]["lane"] = "opencode-v2"
+        body["messages"].append({"role": "user", "content": path})
+        for example in [f"Example: `{path}`", f"```js\n{path}()\n```", f"> {path}", f"/tmp/{path}", path + "_extra"]:
+            body["messages"][0]["content"] = example
+            self.assertTrue(fingerprint_failures(trace), example)
+
     def test_empty_capture_cannot_become_a_baseline(self):
         trace = pi_trace("1.0.0", "You are Pi.", "pi_read")
         trace["scenarios"][0]["requests"] = []
@@ -154,6 +184,16 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(collector.next_response(body)["name"], "read")
             self.assertEqual(len(collector.requests), 1)
             self.assertEqual(collector.auxiliary, 1)
+            # OpenCode 2.7 can request a title between a call and the actual tool result.
+            title = {"messages": [{"role": "system", "content": "You name conversations."},
+                                  {"role": "user", "content": "Name this session."}]}
+            self.assertIsNone(collector.next_response(title))
+            self.assertEqual(collector.auxiliary, 2)
+            self.assertEqual(len(collector.requests), 1)
+            self.assertFalse(collector.saw_result)
+            self.assertIsNone(collector.next_response({"messages": [{"role": "tool", "content": RESULT_TOKEN}]}))
+            self.assertTrue(collector.saw_result)
+            self.assertEqual(len(collector.requests), 2)
 
 
 class ReviewTests(unittest.TestCase):

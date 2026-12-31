@@ -6,7 +6,7 @@
 
 CLIProxyAPI（CPA）原生 ABI v1 插件，为 `agy` 和原生 `antigravity` 提供提示词处理。
 
-- 最新公开版本：**v0.5.4**（Linux amd64 动态库）。下文的 `brand_guard` 和 `unidentified` 适用于 v0.5.5。
+- 当前源码版本为 **v0.5.7**（Linux amd64 动态库）。安装时请核对 [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases) 中已发布的版本。
 - 仓库名、插件 ID、商店名称、配置键、发布包前缀统一为 **`antigravity-prompt-bridge`**
 
 ## 目录
@@ -58,16 +58,16 @@ CLIProxyAPI（CPA）原生 ABI v1 插件，为 `agy` 和原生 `antigravity` 提
 
 ### 方式二：手动安装
 
-1. 从 [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases) 下载 `antigravity-prompt-bridge_0.5.4_linux_amd64.zip` 和 `checksums.txt`。
+1. 从 [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases) 或本地构建目录获取 Linux amd64 压缩包和 `checksums.txt`。下文以 v0.5.7 为例。
 2. 校验并解压：
 
    ```sh
    sha256sum -c checksums.txt
-   unzip antigravity-prompt-bridge_0.5.4_linux_amd64.zip
+   unzip antigravity-prompt-bridge_0.5.7_linux_amd64.zip
    ```
 
-3. 将 `antigravity-prompt-bridge.so` 放入 CPA 插件发现目录，建议命名为 `antigravity-prompt-bridge-v0.5.4.so`；旧版本备份放到发现目录以外。
-4. 保存插件配置触发热加载，并确认已加载版本为 `0.5.4`。
+3. 将 `antigravity-prompt-bridge.so` 放入 CPA 插件发现目录，建议命名为 `antigravity-prompt-bridge-v0.5.7.so`；旧版本备份放到发现目录以外。
+4. 保存插件配置触发热加载，并确认已加载版本为 `0.5.7`。
 
 ## 配置
 
@@ -172,7 +172,7 @@ plugins:
 
 ### 规则覆盖（`brand_guard`）
 
-适配器可能跟不上客户端更新，漏改本该改的地方。`brand_guard` 统计每条规则的命中次数，不扫描提示词内容，所以项目说明、路径、命令这类规则有意保留的内容不会被算作问题。已识别的 Agent 必须命中：
+在已识别的请求中，`brand_guard` 统计每条改写规则的命中次数，并检查系统指令中仍然存在的强指纹工具引用。
 
 | 规则 | 级别 | 含义 |
 |---|---|---|
@@ -180,6 +180,7 @@ plugins:
 | `identity-template:<Agent>` | 漂移 | 该 Agent 有已记录的身份模板时，至少命中一个。没命中说明客户端改了身份句，但身份归一化已经替换了它 |
 | `adapter:<适配器>` | 缺口 | 请求声明了适配器负责的功能时，适配器必须生效。例如声明了 `execute(code: string)`，OpenCode Code Mode 就必须生效 |
 | `adapter:<适配器>/<子规则>` | 缺口 | 适配器自己声明的规则。OpenCode Code Mode 的 `catalog-paths` 检查每条目录路径，`group-labels` 检查分组名是否随路径一起改写 |
+| `adapter:opencode-code-mode/session-move` | 缺口 | 检查系统指令中的 `tools.opencode.session_move` / `tools.opencode.session.move` 是否已改名或随不可用的工作树提示移除 |
 
 缺口会把 Agent 特征发往上游；漂移已经被兜住，只说明模板该更新了。
 
@@ -198,10 +199,20 @@ plugins:
 
 | 值 | 行为 |
 |---|---|
-| `reject`（默认） | 按 Agent 指纹判断：带有某个已知 Agent 的全部指纹特征时，返回 400 `agent_bridge_unidentified`，不发上游；否则只补上 Antigravity 标准身份句，其余原样转发 |
+| `reject`（默认） | 按 Agent 指纹判断：命中某个已知 Agent 的任一完整指纹组合时，返回 400 `agent_bridge_unidentified`，不发上游；否则只补上 Antigravity 标准身份句，其余原样转发 |
 | `legacy` | 走旧模式的关键词替换或启发式改写（见 `heuristic_identity`），不加身份句 |
 
-**指纹**：每个已知 Agent 记录两个高度特有的特征，取自真实请求，见 `internal/rewrite/assets/agent-fingerprints.json`。特征是系统指令里的一段文字，或带指定参数的工具声明；用户消息不参与判断。两个都命中，说明这是该 Agent 的请求，只是身份句变了、没被识别出来，转发出去就会带着它的特征，所以拒绝并提示更新插件。只命中一个时照常转发，并记一条 warn 日志。目前覆盖 OpenCode、Codex、Claude Code、Gemini CLI 和 Pi。
+指纹规则来自真实请求，存放在 `internal/rewrite/assets/agent-fingerprints.json`。OpenCode、Codex、Claude Code、Gemini CLI 和 Pi 都保留原来的基础特征组合。基础特征只命中一部分时记录警告。若未命中其他完整组合，请求照常转发。指纹只检查系统或开发者指令和工具声明，用户消息不用于判定身份。
+
+OpenCode 另有以下独立依据，任一行完整命中即可判定身份可能已变。无需匹配客户端版本号。
+
+| 依据 | 匹配条件 |
+| --- | --- |
+| v1 工具组合 | 同时声明 `task(subagent_type, task_id)`、`skill(name)` 和 `edit(filePath, oldString, newString)` |
+| v2 工具组合 | 同时声明 `execute(code)`、`subagent(agent, sessionID)` 和 `skill(id)` |
+| 会话工具引用 | 系统指令明确引用 `tools.opencode.session_move` 或 `tools.opencode.session.move`，排除示例、路径、引用块和代码围栏 |
+
+组合中的参数必须在对应的同一个顶层工具声明中，类型为字符串。允许新增参数和其他工具。单独声明 `execute` 不足以判定身份。完整指纹只用于发现未识别的客户端，不自动授权改写。已识别的请求仍按 `brand_guard` 检查覆盖率。
 
 **身份句**：有系统或开发者指令时加在第一段前面；已经以标准身份句开头的不再重复。没有指令时，按 Gemini、OpenAI Chat、Responses 或 Anthropic 的格式新建；无法判断格式时不加。
 
@@ -212,7 +223,8 @@ plugins:
 - 工具声明及参数 Schema 的 `description` 同样应用模板与补漏。
 - 参数名、枚举、默认值、调用参数、普通工具结果、文件内容和历史正文保持不变。
 - 别名可逆：客户端执行工具前恢复原名。
-- **OpenCode Code Mode**：支持 `tools.read`、`tools.opencode.worktree_list` 这类静态路径；目录引用、`search` 和 `execute.code` 共用一套映射。动态路径或无法安全还原的调用会返回明确错误。
+- **OpenCode Code Mode**：支持 `tools.read`、`tools.opencode.worktree_list` 这类静态路径；目录引用、`search` 和 `execute.code` 共用一套映射。动态路径或无法安全还原的调用会返回明确错误。 已确认身份并声明 `execute(code: string)` 后，除系统目录外也检查 Gemini 和 Chat 历史中独立、格式有效且后面还有用户输入的 `<system-update>` 目录。仅明确声明无工具时才接受空目录。缺失或无法解析的目录仍触发覆盖缺口。
+- **OpenCode Explore** 是 Plan 和 Build 都能调用的只读搜索子代理。目录声明了 `session_move` 时使用可逆别名。目录明确为空或缺少该工具时，移除已知的工作树操作提示，保留搜索职责和只读约束。若声明了 `execute` 却缺少目录和空目录声明，默认仍拒绝。
 
 ## 升级与回退
 

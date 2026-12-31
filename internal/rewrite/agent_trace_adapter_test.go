@@ -72,7 +72,7 @@ func recordedTraceTool(lane string) protocol.AgentToolDeclaration {
 }
 
 func TestAgentTraceEvidenceAndRegistration(t *testing.T) {
-	for _, lane := range []string{"opencode-v1", "opencode-v2", "opencode-v2-code-mode", "pi", "codex", "gemini", "claude"} {
+	for _, lane := range []string{"opencode-v1", "opencode-v2", "opencode-v2-code-mode", "opencode-v2-explore", "pi", "codex", "gemini", "claude"} {
 		sample := agentTraceSamples[lane]
 		digest, err := hex.DecodeString(sample.RequestSHA256)
 		if len(digest) != 32 || err != nil || sample.Version == "" || !strings.HasPrefix(sample.Source, "https://") ||

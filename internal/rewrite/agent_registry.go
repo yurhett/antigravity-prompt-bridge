@@ -94,10 +94,12 @@ var registeredAgentAdapters = func() []agentRegistration {
 	addTraceTemplate(families["Codex"].family, "codex", "disambiguation", "", false)
 
 	openCode := families["OpenCode"]
+	openCode.recognize = recognizeOpenCodeExplore
 	openCode.execution = openCodeAdapter{}
 	openCode.systemEdits = openCodeSystemKeep
 	addTraceTemplate(openCode.family, "opencode-v1", "identity_prefix", nativeAntigravityIdentity+" Please", false)
 	addTraceTemplate(openCode.family, "opencode-v2", "identity", nativeAntigravityIdentity, false)
+	addTraceTemplate(openCode.family, "opencode-v2-explore", "identity", nativeAntigravityIdentity+"\n\n"+traceFragment("opencode-v2-explore", "identity"), true)
 
 	registrations := make([]agentRegistration, 0, len(families))
 	for _, registration := range families {
@@ -126,6 +128,19 @@ func identifyAgent(view protocol.AgentRequestView) *agentProfile {
 		profile.traceMatches[registration.family] = true
 	}
 	return profile
+}
+
+func recognizeOpenCodeExplore(view protocol.AgentRequestView) bool {
+	if !hasCodeModeExecute(view.Tools) || !(hasSystemReference(view.System, sessionMovePath) || hasSystemReference(view.System, nestedSessionMovePath)) {
+		return false
+	}
+	identity := traceFragment("opencode-v2-explore", "identity")
+	for _, text := range view.System {
+		if strings.Contains(text, identity) && hasTracePromptLine(text, identity) {
+			return true
+		}
+	}
+	return false
 }
 
 func recognizeClaudeTrace(view protocol.AgentRequestView) bool {

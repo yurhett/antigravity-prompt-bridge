@@ -13,7 +13,7 @@ import (
 	"github.com/yurhett/antigravity-prompt-bridge/internal/rewrite"
 )
 
-const aliasFixture = `{"systemInstruction":{"parts":[{"text":"You are OpenCode. Use tools.opencode.session_move. /tmp/opencode"}]},"tools":[{"functionDeclarations":[{"name":"opencode_probe","description":"OpenCode","parameters":{"properties":{"opencode_key":{"enum":["opencode"]}}}}]}],"contents":[{"role":"user","parts":[{"text":"OpenCode user data"}]}]}`
+const aliasFixture = `{"systemInstruction":{"parts":[{"text":"You are OpenCode. Use opencode_probe. /tmp/opencode"}]},"tools":[{"functionDeclarations":[{"name":"opencode_probe","description":"OpenCode","parameters":{"properties":{"opencode_key":{"enum":["opencode"]}}}}]}],"contents":[{"role":"user","parts":[{"text":"OpenCode user data"}]}]}`
 
 func callResult(t *testing.T, p *Plugin, method string, input any, result any) {
 	t.Helper()

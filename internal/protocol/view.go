@@ -5,10 +5,11 @@ import (
 )
 
 type AgentRequestView struct {
-	System  []string
-	Tools   []AgentToolDeclaration
-	Calls   []AgentToolCall
-	Results []AgentToolResult
+	System        []string
+	SystemUpdates []AgentSystemUpdate
+	Tools         []AgentToolDeclaration
+	Calls         []AgentToolCall
+	Results       []AgentToolResult
 }
 type AgentToolDeclaration struct {
 	Name, Namespace, Description string
@@ -81,6 +82,7 @@ func InspectRequestWithTools(root any, declarations []ToolDeclaration) AgentRequ
 	for o, _ := root.(map[string]any); o != nil; {
 		for _, key := range []string{"messages", "input", "contents"} {
 			arr, _ := o[key].([]any)
+			var pendingUpdates []AgentSystemUpdate
 			for _, v := range arr {
 				msg, _ := v.(map[string]any)
 				if msg == nil {
@@ -125,6 +127,14 @@ func InspectRequestWithTools(root any, declarations []ToolDeclaration) AgentRequ
 					addResult(msg, "content", id)
 				}
 				if role == "user" {
+					if update, isText := inspectSystemUpdate(key, msg); isText {
+						if update.object != nil {
+							pendingUpdates = append(pendingUpdates, update)
+						} else {
+							view.SystemUpdates = append(view.SystemUpdates, pendingUpdates...)
+							pendingUpdates = pendingUpdates[:0]
+						}
+					}
 					blocks, _ := msg["content"].([]any)
 					for _, v := range blocks {
 						b, _ := v.(map[string]any)

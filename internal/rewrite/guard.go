@@ -55,7 +55,7 @@ func guardIdentified(cfg config.Config, result *RequestResult) {
 	}
 }
 
-// handleUnidentified refuses a request carrying both fingerprint features of
+// handleUnidentified refuses a request carrying a complete fingerprint of
 // a known Agent: that Agent changed its identity and its rules no longer
 // apply. Anything else is not a recognized Agent; it gets only the native
 // identity sentence, as every Antigravity request has, and no other rewrite.

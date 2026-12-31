@@ -1,6 +1,36 @@
 [
   {
     "family": "OpenCode",
+    "tool_sets": [
+      {
+        "id": "opencode/v1-tools",
+        "strings": {"task": ["subagent_type", "task_id"], "skill": ["name"], "edit": ["filePath", "oldString", "newString"]},
+        "source": "OpenCode 1.19.6 Gemini fresh and resumed requests, 2026-12-29",
+        "why": "The v1 task continuation, named skill and filePath edit contracts coexist."
+      },
+      {
+        "id": "opencode/v2-tools",
+        "strings": {"execute": ["code"], "subagent": ["agent", "sessionID"], "skill": ["id"]},
+        "source": "OpenCode 2.3.2, 2.6.7 and 2.7.0 Gemini fresh and resumed requests, 2026-12-31",
+        "why": "The v2 subagent session and skill ID contracts coexist with Code Mode even when its catalog moves."
+      }
+    ],
+    "strong_references": [
+      {
+        "id": "opencode/session-move-nested",
+        "text": "tools.opencode.session.move",
+        "rule": "adapter:opencode-code-mode/session-move-nested",
+        "source": "OpenCode 2.6.7 and 2.7.0, systemInstruction worktree hint and catalog",
+        "why": "The nested session move path replaces the older session_move spelling."
+      },
+      {
+        "id": "opencode/session-move",
+        "text": "tools.opencode.session_move",
+        "rule": "adapter:opencode-code-mode/session-move",
+        "source": "agent-adapter-traces.json: opencode-v2-explore 2.3.2, worktree",
+        "why": "OpenCode's own session tool is referenced even when Explore has no Code Mode catalog or skill guidance."
+      }
+    ],
     "features": [
       {
         "id": "opencode/skill-tool-hint",

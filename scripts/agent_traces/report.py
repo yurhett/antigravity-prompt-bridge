@@ -57,8 +57,46 @@ def fingerprint_feature(feature, body):
     return False
 
 
+def matches_tool_set(group, body):
+    def matches(tool, keys):
+        schema = tool_schema(tool)
+        props = tool_properties(schema)
+        return (str(schema.get("type")).lower() == "object" and
+                all(isinstance(props.get(key), dict) and str(props[key].get("type")).lower() == "string"
+                    for key in keys))
+
+    tools = [tool for _, namespace, tool in declarations(body) if not namespace]
+    return all(any(tool["name"] == name and matches(tool, keys) for tool in tools)
+               for name, keys in group["strings"].items())
+
+
+def strong_reference(path, body):
+    """Check standalone tool references in captured system/developer text."""
+    pattern = re.compile(r"(?<![\w.$@/\\-])" + re.escape(path) + r"(?![\w$/\\-]|\.[\w$-]|\[)")
+    for _, text in system_fields(body):
+        if path not in text:
+            continue
+        fence = None
+        for line in text.splitlines():
+            line = line.strip()
+            if fence:
+                if line.startswith(fence) and not line.strip(fence[0]):
+                    fence = None
+                continue
+            start = re.match(r"`{3,}|~{3,}", line)
+            if start:
+                fence = start.group()
+                continue
+            if re.match(r"(?i)^(?:>|\$ |(?:quoted )?examples?\s*:)", line):
+                continue
+            line = re.sub(r""""[^"]*"|'[^']*'""", "", line)
+            if pattern.search(line):
+                return True
+    return False
+
+
 def fingerprint_failures(trace):
-    """A lane must carry every feature of its own Agent and no other Agent's full fingerprint."""
+    """Require one complete evidence group, and no other agent's fingerprint."""
     family = FAMILIES[trace["release"]["lane"]]
     fingerprints = json.loads(FINGERPRINTS.read_text())
     failures = []
@@ -67,10 +105,17 @@ def fingerprint_failures(trace):
             body = request["body"]
             for fingerprint in fingerprints:
                 hits = [f["id"] for f in fingerprint["features"] if fingerprint_feature(f, body)]
-                if fingerprint["family"] == family and len(hits) != len(fingerprint["features"]):
+                complete = len(hits) == len(fingerprint["features"]) or any(
+                    matches_tool_set(group, body) for group in fingerprint.get("tool_sets", [])
+                ) or any(
+                    strong_reference(ref["text"], body) for ref in fingerprint.get("strong_references", [])
+                )
+                if fingerprint["family"] == family and not complete:
                     missing = [f["id"] for f in fingerprint["features"] if f["id"] not in hits]
+                    missing.extend(group["id"] for group in fingerprint.get("tool_sets", []))
+                    missing.extend(ref["id"] for ref in fingerprint.get("strong_references", []))
                     reason = f"{family} fingerprint feature missing: {', '.join(missing)}"
-                elif fingerprint["family"] != family and len(hits) == len(fingerprint["features"]):
+                elif fingerprint["family"] != family and complete:
                     reason = f"carries the {fingerprint['family']} fingerprint"
                 else:
                     continue

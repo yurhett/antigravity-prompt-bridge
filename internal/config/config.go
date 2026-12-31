@@ -10,7 +10,7 @@ import (
 
 const (
 	PluginName       = "antigravity-prompt-bridge"
-	PluginVersion    = "0.5.5"
+	PluginVersion    = "0.5.7"
 	PluginRepository = "https://github.com/yurhett/antigravity-prompt-bridge"
 )
 

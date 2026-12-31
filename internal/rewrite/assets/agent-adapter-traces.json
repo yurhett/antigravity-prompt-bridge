@@ -29,6 +29,44 @@
       }
     }
   },
+  "opencode-v2-explore": {
+    "version": "2.3.2",
+    "source": "https://github.com/anomalyco/homebrew-tap/blob/582e67321558cfab76f1813db3fbf96880659d12/opencode-v2.rb",
+    "protocol": "gemini",
+    "scenario": "explore",
+    "request_sha256": "892a30a8fecf53354bee7a659d54c7f249fbe083f4b6066e608ed37f172e10c6",
+    "fragments": {
+      "identity": {
+        "path": "/systemInstruction/parts/0/text",
+        "text": "You are a file search specialist. You excel at thoroughly navigating and exploring codebases."
+      },
+      "empty_catalog": {
+        "path": "/systemInstruction/parts/2/text",
+        "text": "No Code Mode tools are currently available."
+      },
+      "worktree": {
+        "path": "/systemInstruction/parts/3/text",
+        "text": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session_move` and make the worktree the session's working directory."
+      }
+    },
+    "tool": {
+      "path": "/tools/0/functionDeclarations/7",
+      "name": "execute",
+      "description": "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>[\"tool-name\"](input)`.\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.",
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      }
+    }
+  },
   "opencode-v2-code-mode": {
     "version": "2.3.2",
     "source": "https://github.com/anomalyco/homebrew-tap/blob/582e67321558cfab76f1813db3fbf96880659d12/opencode-v2.rb",

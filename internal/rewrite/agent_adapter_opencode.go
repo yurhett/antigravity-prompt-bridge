@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dop251/goja/ast"
@@ -15,11 +16,31 @@ type openCodeAdapter struct{}
 
 func (openCodeAdapter) ID() string { return "opencode-code-mode" }
 
-// Match decides by structure alone: an `execute` tool that takes a `code`
-// string, and system text that declares static `tools.*` members as list
-// items. Headings and descriptions change between OpenCode releases (the
-// catalog heading went from "## Code Mode tools (call only inside `execute`)"
-// to "## Available tools"), so no wording is a condition.
+const (
+	sessionMovePath       = "tools.opencode.session_move"
+	nestedSessionMovePath = "tools.opencode.session.move"
+)
+
+// Explore can explicitly declare an empty catalog while still exposing
+// execute. A missing or unparseable catalog remains a coverage gap.
+func explicitlyEmptyCatalog(system []string) bool {
+	marker := traceFragment("opencode-v2-explore", "empty_catalog")
+	for _, text := range system {
+		if !strings.Contains(text, marker) {
+			continue
+		}
+		protection := agentPromptProtection(text)
+		for _, line := range tracePromptLines(text) {
+			if strings.TrimSpace(line.text) == marker && !protection.protectedBlock(line.start, line.end) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A system catalog needs no heading. History needs a recognized update envelope.
+// An explicit empty catalog is distinct from an absent or unreadable catalog.
 func (openCodeAdapter) Match(v protocol.AgentRequestView) bool {
 	if !hasCodeModeExecute(v.Tools) {
 		return false
@@ -29,7 +50,45 @@ func (openCodeAdapter) Match(v protocol.AgentRequestView) bool {
 			return true
 		}
 	}
-	return false
+	for _, update := range v.SystemUpdates {
+		if isCodeModeCatalogUpdate(update.Text) {
+			return true
+		}
+	}
+	return explicitlyEmptyCatalog(v.System)
+}
+
+// A history update is eligible only after identifying OpenCode and its
+// executor. Accept either a runtime description or a catalog change followed
+// by a signature section. Never infer a catalog just from a user tool example.
+var catalogChangeHeading = regexp.MustCompile(`(?i)^(?:the )?code mode (?:tool )?catalog\b`)
+var catalogSectionHeading = regexp.MustCompile(`(?im)^[^\n:]{0,80}\b(?:tools|signatures)\b[^\n:]{0,100}:\s*$`)
+
+func isCodeModeCatalogUpdate(text string) bool {
+	heading, body, ok := strings.Cut(text, "\n")
+	if !ok {
+		return false
+	}
+	heading = strings.TrimSpace(heading)
+	full := strings.EqualFold(heading, "# Code Mode")
+	if !full && !catalogChangeHeading.MatchString(heading) {
+		return false
+	}
+	entries := codeModeDeclarations(text)
+	if len(entries) == 0 {
+		return false
+	}
+	if full {
+		intro, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
+		return strings.Contains(intro, "`execute`")
+	}
+	// Early delta messages could list declarations directly under this heading.
+	if heading == "The Code Mode tool catalog has changed." ||
+		heading == "The Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog." {
+		return true
+	}
+	preamble := text[:entries[0].start]
+	return catalogSectionHeading.MatchString(preamble) || strings.Contains(preamble, "`execute`")
 }
 
 func (openCodeAdapter) Declared(v protocol.AgentRequestView) bool { return hasCodeModeExecute(v.Tools) }
@@ -69,7 +128,10 @@ func codeModeDeclarations(text string) []textRange {
 }
 
 // codeModeGroupLabel matches a group label immediately above its first tool.
-var codeModeGroupLabel = regexp.MustCompile(`(?m)^[\t ]*-[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]+\(\d+[\t ]+tools?\b[^\n]*\r?\n[\t ]*-[\t ]+(` + codeModePathPattern + `)[\t ]*\(`)
+var codeModeGroupLabel = regexp.MustCompile(`(?m)^[\t ]*-[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]+(?:\(\d+[\t ]+tools?\b|//)[^\n]*\r?\n[\t ]*-[\t ]+(` + codeModePathPattern + `)[\t ]*\(`)
+
+// Delta catalogs list namespaces separately from their signatures.
+var codeModeDeltaLabel = regexp.MustCompile(`(?m)^-[\t ]+([A-Za-z_$][A-Za-z0-9_$]*)[\t ]+//[^\n]*\(more: search\)[\t ]*\r?$`)
 
 func codeModeGroupLabels(text string) []textRange {
 	if !strings.Contains(text, "tools") {
@@ -160,6 +222,7 @@ func isCompleteCodeToolPath(matches []*codeToolEntry, parts []jsMember) bool {
 
 type openCodePlan struct {
 	catalog                    codeToolCatalog
+	updates                    []protocol.AgentSystemUpdate
 	remainingPaths             map[string]int
 	pathsExpected, pathsMapped int
 	labelsFound, labelsMapped  int
@@ -214,6 +277,22 @@ const (
 // SystemEdits applies the same mapping to the catalog entries and their labels.
 func (p *openCodePlan) SystemEdits(text string) []promptEdit {
 	var edits []promptEdit
+	// Only remove the recorded standalone instruction. Never invent a
+	// session_move tool when the catalog doesn't offer it.
+	for _, path := range []string{sessionMovePath, nestedSessionMovePath} {
+		if !strings.Contains(text, path) {
+			continue
+		}
+		hint := strings.Replace(traceFragment("opencode-v2-explore", "worktree"), sessionMovePath, path, 1)
+		if _, declared := p.rewriteCatalogPath(path); !declared && strings.Contains(text, hint) {
+			protection := agentPromptProtection(text)
+			for _, line := range tracePromptLines(text) {
+				if strings.TrimSpace(line.text) == hint && !protection.protectedBlock(line.start, line.end) {
+					edits = append(edits, promptEdit{line.start, line.end, ""})
+				}
+			}
+		}
+	}
 	for _, declaration := range codeModeDeclarations(text) {
 		path := text[declaration.start:declaration.end]
 		if alias, ok := p.rewriteCatalogPath(path); ok {
@@ -227,6 +306,16 @@ func (p *openCodePlan) SystemEdits(text string) []promptEdit {
 		}
 	}
 	labels := codeModeGroupLabels(text)
+	if catalogChangeHeading.MatchString(text) && strings.Contains(text, "(more: search)") {
+		protection := agentPromptProtection(text)
+		for _, m := range codeModeDeltaLabel.FindAllStringSubmatchIndex(text, -1) {
+			label := textRange{m[2], m[3]}
+			if _, known := p.namespace(text[label.start:label.end], false); known &&
+				!protection.protectedBlock(label.start, label.end) && !slices.Contains(labels, label) {
+				labels = append(labels, label)
+			}
+		}
+	}
 	p.labelsFound += len(labels)
 	for _, label := range labels {
 		name := text[label.start:label.end]
@@ -298,7 +387,14 @@ func (openCodeAdapter) BuildPlan(v protocol.AgentRequestView, profile *agentProf
 		return nil, fmt.Errorf("OpenCode Code Mode execute schema is unsupported")
 	}
 	p := &openCodePlan{remainingPaths: make(map[string]int)}
-	for _, text := range v.System {
+	texts := slices.Clone(v.System)
+	for _, update := range v.SystemUpdates {
+		if isCodeModeCatalogUpdate(update.Text) {
+			p.updates = append(p.updates, update)
+			texts = append(texts, update.Text)
+		}
+	}
+	for _, text := range texts {
 		for _, declaration := range codeModeDeclarations(text) {
 			path := text[declaration.start:declaration.end]
 			parts, err := staticCodeToolPath(path)
@@ -312,7 +408,7 @@ func (openCodeAdapter) BuildPlan(v protocol.AgentRequestView, profile *agentProf
 			p.pathsExpected++
 		}
 	}
-	if p.pathsExpected == 0 {
+	if p.pathsExpected == 0 && !explicitlyEmptyCatalog(v.System) {
 		return nil, fmt.Errorf("OpenCode Code Mode catalog has no supported declarations")
 	}
 	// Dynamic discovery can add names only through a proven search-return slot.
@@ -383,6 +479,12 @@ func (p *openCodePlan) RewriteRequest(v protocol.AgentRequestView) (bool, error)
 		return false, err
 	}
 	changed := false
+	for _, update := range p.updates {
+		if edits := p.SystemEdits(update.Text); len(edits) > 0 {
+			update.SetText(applyPromptEdits(update.Text, edits))
+			changed = true
+		}
+	}
 	for _, c := range v.Calls {
 		if c.Name() != "execute" {
 			continue

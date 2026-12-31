@@ -165,6 +165,13 @@ func TestUnidentifiedFingerprintResponse(t *testing.T) {
 		t.Fatalf("legacy refused: %s", r.ResponseBody)
 	}
 
+	strong := `{"system":"Call tools.opencode.session_move.","messages":[{"role":"user","content":"hi"}]}`
+	r = intercept(config.Default(), strong)
+	if !r.Terminate || r.StatusCode != 400 || !strings.Contains(string(r.ResponseBody), `"code":"agent_bridge_unidentified"`) ||
+		!strings.Contains(string(r.ResponseBody), `"features":["opencode/session-move"]`) {
+		t.Fatalf("standalone session_move fingerprint forwarded: %s", r.ResponseBody)
+	}
+
 	partial := `{"system":"Help the user.","tools":[` + tool + `],"messages":[{"role":"user","content":"hi"}]}`
 	r = intercept(config.Default(), partial)
 	if r.Terminate || !strings.Contains(string(r.Body), "You are Antigravity") || len(warnings) != 1 || !strings.Contains(warnings[0], "partial agent fingerprint") {

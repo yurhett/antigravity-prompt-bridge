@@ -6,7 +6,7 @@
 
 A CLIProxyAPI (CPA) native ABI v1 plugin that processes prompts for `agy` and native `antigravity`.
 
-- Latest public release is **v0.5.4** (Linux amd64 shared library). The `brand_guard` and `unidentified` settings below apply to v0.5.5.
+- This source tree builds **v0.5.7** for Linux amd64. Check [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases) for published versions.
 - Repository, plugin ID, store name, configuration key and asset prefix all use **`antigravity-prompt-bridge`**
 
 ## Contents
@@ -58,16 +58,16 @@ See [Quick start](#quick-start). Use this project's source so the repository URL
 
 ### Option 2: Manual installation
 
-1. Download `antigravity-prompt-bridge_0.5.4_linux_amd64.zip` and `checksums.txt` from [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases).
+1. Get the Linux amd64 archive and `checksums.txt` from [Releases](https://github.com/yurhett/antigravity-prompt-bridge/releases) or a local build. The example uses v0.5.7.
 2. Verify and extract:
 
    ```sh
    sha256sum -c checksums.txt
-   unzip antigravity-prompt-bridge_0.5.4_linux_amd64.zip
+   unzip antigravity-prompt-bridge_0.5.7_linux_amd64.zip
    ```
 
-3. Place `antigravity-prompt-bridge.so` in the CPA plugin discovery directory, preferably named `antigravity-prompt-bridge-v0.5.4.so`. Keep backups of older versions outside the discovery directory.
-4. Save the plugin configuration to trigger hot reload, and confirm the loaded version is `0.5.4`.
+3. Place `antigravity-prompt-bridge.so` in the CPA plugin discovery directory, preferably named `antigravity-prompt-bridge-v0.5.7.so`. Keep backups of older versions outside the discovery directory.
+4. Save the plugin configuration to trigger hot reload, and confirm the loaded version is `0.5.7`.
 
 ## Configuration
 
@@ -172,7 +172,7 @@ Brand cleanup rules:
 
 ### Rule coverage (`brand_guard`)
 
-An adapter can fall behind a client update and miss what it should rewrite. `brand_guard` counts rule hits instead of scanning the prompt, so project notes, paths and commands that the rules keep on purpose never count as gaps. An identified agent must hit:
+For identified agents, `brand_guard` counts rewrite rule hits and checks system instructions for remaining strong tool references.
 
 | Rule | Level | Meaning |
 |---|---|---|
@@ -180,6 +180,7 @@ An adapter can fall behind a client update and miss what it should rewrite. `bra
 | `identity-template:<Agent>` | drift | When the agent has recorded identity templates, at least one matched. A miss means the client reworded its identity, which normalization already replaced |
 | `adapter:<adapter>` | gap | When the request declares the adapter's feature, the adapter applied. For example, a declared `execute(code: string)` requires OpenCode Code Mode |
 | `adapter:<adapter>/<rule>` | gap | Rules declared by each adapter. OpenCode Code Mode uses `catalog-paths` to check every catalog path and `group-labels` to check that group labels follow the same mapping |
+| `adapter:opencode-code-mode/session-move` | gap | Checks whether the bridge renamed each `tools.opencode.session_move` / `tools.opencode.session.move` reference or removed the unavailable worktree hint |
 
 A gap sends agent features upstream; drift is already handled and only means a template is stale.
 
@@ -198,10 +199,20 @@ When `agent_alias` is on and no agent is identified:
 
 | Value | Behavior |
 |---|---|
-| `reject` (default) | Checks agent fingerprints: a request carrying every fingerprint feature of a known agent returns 400 `agent_bridge_unidentified` without calling upstream; any other request gets only the native Antigravity identity sentence and is otherwise forwarded unchanged |
+| `reject` (default) | Checks agent fingerprints: a request matching any complete feature group of a known agent returns 400 `agent_bridge_unidentified` without calling upstream; any other request gets only the native Antigravity identity sentence and is otherwise forwarded unchanged |
 | `legacy` | Legacy keyword or heuristic rewrite (see `heuristic_identity`), no identity sentence |
 
-**Fingerprints**: each known agent has two highly distinctive features taken from recorded requests, listed in `internal/rewrite/assets/agent-fingerprints.json`. A feature is a piece of system/developer text or a tool declared with a given parameter; user messages are never checked. Both features mean the request comes from that agent but its identity changed and was not recognized; forwarding it would carry its features, so it is refused with a hint to update the plugin. A single feature is forwarded and logged at warn level. Covered agents: OpenCode, Codex, Claude Code, Gemini CLI and Pi.
+The baseline feature groups in `internal/rewrite/assets/agent-fingerprints.json` cover OpenCode, Codex, Claude Code, Gemini CLI and Pi. A partial baseline match logs a warning and allows forwarding unless another group matches completely. Only system and developer instructions and tool declarations contribute to identity checks.
+
+OpenCode also accepts any one of the following complete groups as evidence of identity drift, independent of the client version.
+
+| Evidence | Required match |
+| --- | --- |
+| v1 tools | `task(subagent_type, task_id)`, `skill(name)` and `edit(filePath, oldString, newString)` |
+| v2 tools | `execute(code)`, `subagent(agent, sessionID)` and `skill(id)` |
+| Session tool reference | An instruction referencing `tools.opencode.session_move` or `tools.opencode.session.move` outside examples, paths, block quotes and fenced code |
+
+All listed parameters must be strings on the same top-level declaration for each tool. Extra parameters and tools are allowed. The `execute` tool alone is insufficient. Fingerprints detect unrecognized clients and never authorize rewriting on their own. Identified requests still go through `brand_guard`.
 
 **Identity sentence**: placed in front of the first system/developer instruction, unless one already starts with it. Without instructions, a field is created for the Gemini, OpenAI Chat, Responses or Anthropic format; nothing is added when the format is unknown.
 
@@ -212,7 +223,8 @@ With `agent_alias` off, every request takes the legacy path: no fingerprint chec
 - `description` strings in tool declarations and parameter schemas go through the same templates and cleanup.
 - Parameter names, enums, defaults, call arguments, ordinary tool results, file contents and message history are unchanged.
 - Aliases are reversible: original names are restored before the client executes a tool.
-- **OpenCode Code Mode**: supports static paths such as `tools.read` and `tools.opencode.worktree_list`; catalog references, `search` and `execute.code` share one mapping. Dynamic paths or calls that cannot be safely restored return an explicit error.
+- **OpenCode Code Mode**: supports static paths such as `tools.read` and `tools.opencode.worktree_list`; catalog references, `search` and `execute.code` share one mapping. Dynamic paths or calls that cannot be safely restored return an explicit error. Once OpenCode and `execute(code: string)` are confirmed, catalogs may also come from standalone, well-formed `<system-update>` entries in Gemini and Chat history followed by another user input. Only an explicit empty catalog is accepted without entries. Missing or unreadable catalogs still trigger a coverage gap.
+- **OpenCode Explore** is a read-only search subagent available to Plan and Build. The bridge aliases `session_move` when declared. An explicitly empty catalog or a catalog without this tool causes the bridge to remove the recorded worktree hint and keep the read-only search instructions. An `execute` declaration with neither a catalog nor an explicit empty marker still triggers the default rejection.
 
 ## Upgrade and rollback
 

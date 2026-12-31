@@ -120,7 +120,9 @@ func rewriteAgentRequest(body []byte, cfg config.Config) (RequestResult, error) 
 		profile: profile, aliases: aliases, custom: config.NormalizeMappings(cfg.CustomMappings), coverage: coverage, plans: plans,
 	}
 	_, systemChanged := protocol.TransformPromptFields(root, func(text string) (string, bool) {
-		return rewriter.rewrite(text, true)
+		next, did := rewriter.rewrite(text, true)
+		checkStrongReferences(coverage, text, next)
+		return next, did
 	})
 	changed = changed || systemChanged
 	for _, declaration := range declarations {

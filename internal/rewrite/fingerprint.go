@@ -4,15 +4,15 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/yurhett/antigravity-prompt-bridge/internal/protocol"
 )
 
-// Each Agent has two highly distinctive features taken from recorded
-// requests. An unidentified request that carries both is that Agent with an
-// unrecognized identity; it is refused instead of being sent half-rewritten.
+// Each family can match through its original features, a complete tool set,
+// or a distinctive system reference. No version strings or scores are used.
 //
 //go:embed assets/agent-fingerprints.json
 var agentFingerprintJSON []byte
@@ -32,8 +32,85 @@ type fingerprintFeature struct {
 }
 
 type agentFingerprint struct {
-	Family   string               `json:"family"`
-	Features []fingerprintFeature `json:"features"`
+	Family           string               `json:"family"`
+	Features         []fingerprintFeature `json:"features"`
+	ToolSets         []fingerprintToolSet `json:"tool_sets,omitempty"`
+	StrongReferences []strongReference    `json:"strong_references,omitempty"`
+}
+
+// A set is one feature. Generic tool names or incomplete sets are not
+// individually diagnostic. All parameters of a tool must occur together.
+type fingerprintToolSet struct {
+	ID, Source, Why string
+	Strings         map[string][]string `json:"strings"`
+}
+
+func (set fingerprintToolSet) matches(tools []protocol.AgentToolDeclaration) bool {
+	for name, keys := range set.Strings {
+		found := slices.ContainsFunc(tools, func(tool protocol.AgentToolDeclaration) bool {
+			if tool.Namespace != "" || tool.Name != name {
+				return false
+			}
+			for _, key := range keys {
+				if !hasStringParameter(tool, key) {
+					return false
+				}
+			}
+			return true
+		})
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+type strongReference struct {
+	ID, Text, Rule, Source, Why string
+}
+
+// Match complete tool paths, including inline Markdown identifiers. Quoted
+// documentation, code fences, commands and filesystem paths are not evidence.
+func referenceCount(text, path string) int {
+	if !strings.Contains(text, path) {
+		return 0
+	}
+	p := agentPromptProtection(text)
+	n := 0
+	for _, hit := range toolReferenceToken.FindAllStringIndex(text, -1) {
+		start, end := hit[0], hit[1]
+		if text[start:end] != path || p.protectedBlock(start, end) ||
+			!p.allowsReference(text, start, end, true, strings.HasPrefix(text[end:], "(")) {
+			continue
+		}
+		if token, _ := brandPathToken(text, start, end); !protectedBrandReference(token) {
+			n++
+		}
+	}
+	return n
+}
+
+func hasSystemReference(system []string, path string) bool {
+	for _, text := range system {
+		if referenceCount(text, path) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Identified requests skip the unidentified guard. Check the same narrow
+// references on both sides of each system-field rewrite, before native bridging.
+func checkStrongReferences(c *coverageCounter, before, after string) {
+	for _, fingerprint := range agentFingerprints {
+		for _, ref := range fingerprint.StrongReferences {
+			n := referenceCount(before, ref.Text)
+			if n > 0 {
+				c.expect(ref.Rule, n, CoverageGap)
+				c.hit(ref.Rule, n-referenceCount(after, ref.Text))
+			}
+		}
+	}
 }
 
 var agentFingerprints = func() []agentFingerprint {
@@ -42,8 +119,23 @@ var agentFingerprints = func() []agentFingerprint {
 		panic(err)
 	}
 	for _, f := range fingerprints {
-		if len(f.Features) != 2 {
-			panic(fmt.Sprintf("Agent fingerprint %s needs exactly two features", f.Family))
+		if len(f.Features) < 2 {
+			panic(fmt.Sprintf("Agent fingerprint %s needs at least two baseline features", f.Family))
+		}
+		for _, set := range f.ToolSets {
+			if set.ID == "" || set.Source == "" || set.Why == "" || len(set.Strings) < 2 {
+				panic(fmt.Sprintf("invalid tool set %s/%s", f.Family, set.ID))
+			}
+			for name, keys := range set.Strings {
+				if name == "" || len(keys) == 0 || slices.Contains(keys, "") {
+					panic(fmt.Sprintf("invalid tool contract %s/%s", f.Family, set.ID))
+				}
+			}
+		}
+		for _, ref := range f.StrongReferences {
+			if ref.ID == "" || ref.Text == "" || ref.Rule == "" || ref.Source == "" || ref.Why == "" {
+				panic(fmt.Sprintf("invalid strong reference %s/%s", f.Family, ref.ID))
+			}
 		}
 		for _, feature := range f.Features {
 			if feature.ID == "" || feature.Kind == "text" && feature.Text == "" || feature.Kind == "tool" && feature.Tool == "" ||
@@ -97,8 +189,21 @@ func matchFingerprints(view protocol.AgentRequestView) []FingerprintMatch {
 				hits = append(hits, feature.ID)
 			}
 		}
+		complete := len(hits) == len(fingerprint.Features)
+		for _, set := range fingerprint.ToolSets {
+			if set.matches(view.Tools) {
+				hits = append(hits, set.ID)
+				complete = true
+			}
+		}
+		for _, ref := range fingerprint.StrongReferences {
+			if hasSystemReference(view.System, ref.Text) {
+				hits = append(hits, ref.ID)
+				complete = true
+			}
+		}
 		if len(hits) > 0 {
-			out = append(out, FingerprintMatch{Family: fingerprint.Family, Features: hits, Complete: len(hits) == len(fingerprint.Features)})
+			out = append(out, FingerprintMatch{Family: fingerprint.Family, Features: hits, Complete: complete})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Family < out[j].Family })

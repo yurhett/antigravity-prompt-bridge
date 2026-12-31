@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yurhett/antigravity-prompt-bridge/internal/config"
 	"github.com/yurhett/antigravity-prompt-bridge/internal/protocol"
 )
 
@@ -186,6 +187,128 @@ func TestOpenCodeRequestResultAndResponse(t *testing.T) {
 	after, _ := json.Marshal(got.(map[string]any)["contents"])
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("unrelated tool result changed")
+	}
+}
+
+func TestOpenCodeResumedGeminiCatalog(t *testing.T) {
+	const update = "<system-update>\n# Code Mode\n\n" +
+		"The tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool.\n\n" +
+		"## Code Mode tools (call only inside `execute`)\n\n" +
+		"- opencode (1 tool)\n  - tools.opencode.worktree_list(): Promise&lt;{}&gt;\n" +
+		"</system-update>"
+	textMessage := func(role, text string) map[string]any {
+		return map[string]any{"role": role, "parts": []any{map[string]any{"text": text}}}
+	}
+	root := map[string]any{
+		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": traceFragment("opencode-v2", "identity")}}},
+		"tools":             []any{map[string]any{"functionDeclarations": []any{codeModeTool()}}},
+	}
+	const user = "Please explain tools.opencode.worktree_list and <system-update>."
+	const originalCode = `return tools.opencode.worktree_list();`
+	const rewrittenCode = `return tools.antigravity.worktree_list();`
+	prompt := textMessage("user", user)
+	prompt["parts"] = append(prompt["parts"].([]any), map[string]any{
+		"inlineData": map[string]any{"mimeType": "image/png", "data": "fixture"},
+	})
+	contents := []any{
+		textMessage("user", "Earlier turn"),
+		textMessage("model", "Earlier reply"),
+		textMessage("user", update),
+		prompt,
+		map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{
+			"name": "execute", "args": map[string]any{"code": originalCode},
+		}}}},
+	}
+	root["contents"] = contents
+	raw, _ := json.Marshal(root)
+	result, err := Request(raw, config.Default(), "gemini")
+	if err != nil || result.Reject != nil || result.State == nil || len(result.Coverage) != 0 {
+		t.Fatalf("resumed request did not get a Code Mode plan: reject=%+v coverage=%v error=%v", result.Reject, result.Coverage, err)
+	}
+	rewritten, err := protocol.DecodeJSON(result.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rewritten.(map[string]any)["contents"].([]any)
+	wantUpdate := strings.ReplaceAll(update, "tools.opencode.", "tools.antigravity.")
+	wantUpdate = strings.ReplaceAll(wantUpdate, "- opencode (", "- antigravity (")
+	if !reflect.DeepEqual(got[2], textMessage("user", wantUpdate)) || !reflect.DeepEqual(got[3], contents[3]) {
+		t.Fatalf("unexpected update or user text: %v %v", got[2], got[3])
+	}
+	view := protocol.InspectRequest(rewritten)
+	args := view.Calls[0].Object["args"].(map[string]any)
+	if args["code"] != rewrittenCode {
+		t.Fatalf("history call = %q", args["code"])
+	}
+	if err := result.State.restoreFunction(view.Calls[0].Object); err != nil || args["code"] != originalCode {
+		t.Fatalf("restored call = %q, error = %v", args["code"], err)
+	}
+}
+
+func TestOpenCodeResumedChatCatalog(t *testing.T) {
+	const update = "<system-update>\nThe Code Mode tool catalog has changed.\n\nNew tools are available:\n" +
+		"- opencode (1 tool)\n  - tools.opencode.read(): Promise&lt;string&gt;\n</system-update>"
+	const example = "<system-update>\nExample:\n- tools.opencode.example(): string\n</system-update>"
+	message := func(role, content string) map[string]any {
+		return map[string]any{"role": role, "content": content}
+	}
+	system := traceFragment("opencode-v2", "identity")
+	tool := recordedTraceTool("opencode-v2-code-mode")
+	root := projectTraceRequest("chat", []string{system}, []protocol.AgentToolDeclaration{tool})
+	newRequest := func(t *testing.T, history ...any) RequestResult {
+		t.Helper()
+		root["messages"] = append([]any{message("system", system)}, history...)
+		raw, _ := json.Marshal(root)
+		result, err := Request(raw, config.Default(), "openai")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	for _, history := range [][]any{
+		{message("user", update)},
+		{message("assistant", update), message("user", "continue")},
+		{message("user", example), message("user", "continue")},
+		{message("user", "quote: "+update), message("user", "continue")},
+		{message("user", "<system-update>\n# Code Mode\n\nNotes about a book.\n- tools.opencode.read(): Promise&lt;string&gt;\n</system-update>"), message("user", "continue")},
+		{message("user", "<system-update>\nCode Mode catalog refreshed.\n\nExample:\n- tools.opencode.read(): Promise&lt;string&gt;\n</system-update>"), message("user", "continue")},
+	} {
+		result := newRequest(t, history...)
+		if result.Reject == nil || result.Reject.Code != RejectCoverageGap {
+			t.Fatalf("ordinary history activated Code Mode: %v", history)
+		}
+	}
+
+	updates := map[string]string{
+		"old full replacement": "<system-update>\nThe Code Mode tool catalog has changed. This catalog supersedes the previous Code Mode tool catalog.\n- tools.opencode.read(): Promise&lt;string&gt;\n</system-update>",
+		"old layout":           update,
+		"changed wording":      "<system-update>\nCode Mode catalog refreshed.\n\nAvailable signatures:\n- tools.opencode.read(): Promise&lt;string&gt;\n</system-update>",
+		"new full catalog":     "<system-update>\n# Code Mode\n\nEverything below and `search` is a JS API for `execute`, not a direct tool; direct calls fail.\n- tools.opencode.read(): Promise&lt;string&gt;\n</system-update>",
+		"OpenCode 2.6": "<system-update>\nCode Mode catalog updated.\n\nAdded or updated tools (replaces any earlier signature):\n" +
+			"- tools.opencode.session.create(): Promise&lt;string&gt;\n\nAdded or updated namespaces (replaces any earlier entry):\n" +
+			"- opencode // Session tools (more: search)\n- tools.classify // Search for the signature first.\n</system-update>",
+	}
+	for name, update := range updates {
+		t.Run(name, func(t *testing.T) {
+			result := newRequest(t, message("user", example), message("user", update), message("user", "continue"))
+			if result.Reject != nil || len(result.Coverage) != 0 {
+				t.Fatalf("catalog refresh rejected: %+v", result.Reject)
+			}
+			body, err := protocol.DecodeJSON(result.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			messages := body.(map[string]any)["messages"].([]any)
+			aliased := strings.ReplaceAll(update, "tools.opencode.", "tools.antigravity.")
+			aliased = strings.ReplaceAll(aliased, "- opencode (", "- antigravity (")
+			aliased = strings.ReplaceAll(aliased, "- opencode //", "- antigravity //")
+			if !reflect.DeepEqual(messages[1], message("user", example)) ||
+				!reflect.DeepEqual(messages[2], message("user", aliased)) ||
+				!reflect.DeepEqual(messages[3], message("user", "continue")) {
+				t.Fatalf("unexpected rewritten history: %v", messages[1:])
+			}
+		})
 	}
 }
 

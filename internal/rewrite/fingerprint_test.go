@@ -19,6 +19,18 @@ func TestFingerprintDataBelongsToRegisteredAgents(t *testing.T) {
 		if !families[fingerprint.Family] {
 			t.Errorf("fingerprint for unknown family %q", fingerprint.Family)
 		}
+		for _, set := range fingerprint.ToolSets {
+			if ids[set.ID] {
+				t.Errorf("duplicate ID %s", set.ID)
+			}
+			ids[set.ID] = true
+		}
+		for _, ref := range fingerprint.StrongReferences {
+			if ids[ref.ID] {
+				t.Errorf("duplicate ID %s", ref.ID)
+			}
+			ids[ref.ID] = true
+		}
 		for _, feature := range fingerprint.Features {
 			if ids[feature.ID] || feature.Source == "" || feature.Why == "" {
 				t.Errorf("feature %s: duplicate ID or missing provenance", feature.ID)
@@ -95,5 +107,46 @@ func TestFingerprintIgnoredForIdentifiedAgent(t *testing.T) {
 	raw, _ = json.Marshal(body)
 	if result, err := Request(raw, config.Default(), "claude"); err != nil || result.Reject != nil || len(result.Families) != 1 {
 		t.Fatalf("identified request refused: %+v %v", result.Reject, err)
+	}
+}
+
+func TestOpenCodeFingerprintWithoutPromptWording(t *testing.T) {
+	tool := func(name string, keys ...string) protocol.AgentToolDeclaration {
+		props := map[string]any{}
+		for _, key := range keys {
+			props[key] = map[string]any{"type": "STRING"}
+		}
+		return protocol.AgentToolDeclaration{Name: name, Schema: map[string]any{"type": "OBJECT", "properties": props}}
+	}
+	v1 := []protocol.AgentToolDeclaration{tool("task", "subagent_type", "task_id"), tool("skill", "name"), tool("edit", "filePath", "oldString", "newString")}
+	v2 := []protocol.AgentToolDeclaration{tool("execute", "code", "extra"), tool("subagent", "agent", "sessionID"), tool("skill", "id")}
+	wrongType := tool("execute", "code")
+	wrongType.Schema["properties"].(map[string]any)["code"] = map[string]any{"type": "number"}
+	for _, tc := range []struct {
+		system string
+		tools  []protocol.AgentToolDeclaration
+		want   string
+	}{
+		{"New prompt.", v1, "opencode/v1-tools"},
+		{"New prompt.", v2, "opencode/v2-tools"},
+		{"Call tools.opencode.session.move.", nil, "opencode/session-move-nested"},
+		{"New prompt.", v1[:2], ""},
+		{"New prompt.", v2[:2], ""},
+		{"New prompt.", []protocol.AgentToolDeclaration{v2[0], v2[1], v1[1]}, ""},
+		{"New prompt.", []protocol.AgentToolDeclaration{wrongType, v2[1], v2[2]}, ""},
+		{"New prompt.", []protocol.AgentToolDeclaration{v2[0], tool("subagent", "agent"), tool("subagent", "sessionID"), v2[2]}, ""},
+		{"New prompt.", append(v2[1:], tool("execute", "script")), ""},
+		{"Example: tools.opencode.session.move", v2[:1], ""},
+		{"See /tmp/tools.opencode.session.move", nil, ""},
+		{"Call tools.opencode.session.move.extra", nil, ""},
+	} {
+		for _, format := range traceProtocols {
+			raw, _ := json.Marshal(projectTraceRequest(format, []string{tc.system}, tc.tools))
+			r, err := Request(raw, config.Default(), format)
+			if err != nil || len(r.Families) > 0 || (tc.want == "") != (r.Reject == nil) ||
+				r.Reject != nil && (r.Reject.Code != RejectUnidentified || !strings.Contains(r.Reject.Message, tc.want)) {
+				t.Errorf("%s %q want %q, got %+v %v", format, tc.system, tc.want, r.Reject, err)
+			}
+		}
 	}
 }

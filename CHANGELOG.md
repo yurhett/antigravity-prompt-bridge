@@ -1,5 +1,16 @@
 # 更新记录
 
+## v0.5.7
+
+- 修复 OpenCode 续会话时目录移到历史 `<system-update>` 后触发的覆盖缺口。Gemini 和 OpenAI Chat 统一处理系统目录与历史目录，保留普通用户输入和默认校验。
+- 支持 OpenCode v1、v2 的工具参数组合指纹，以及嵌套的 `tools.opencode.session.move` 引用。保留已有指纹和 Explore 处理。
+- 适配 OpenCode 2.7.0 在工具调用期间发起的标题生成请求，确保录制脚本验证实际工具返回值。
+
+## v0.5.6
+
+- 识别 OpenCode 2.3.2 Explore 子代理，保留搜索职责和只读约束。工具目录明确为空或未列出 `session_move` 时，移除已知的工作树操作提示。工具可用时沿用双向映射。
+- 将系统指令中真实的 `tools.opencode.session_move` 引用列为独立强指纹。默认配置下，身份未知时返回 `agent_bridge_unidentified`，已识别但漏改时返回 `agent_bridge_coverage_gap`。原有双特征判定仍生效。
+
 ## v0.5.5
 
 - 支持 OpenCode V2 2.4.2 的多级 Code Mode 工具路径。系统目录、JavaScript 调用和已验证的搜索结果共享双向映射，`brand_guard` 检查每条目录路径的覆盖情况。
